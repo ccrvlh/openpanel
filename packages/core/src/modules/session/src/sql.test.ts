@@ -36,24 +36,29 @@ describe('sessionListQuery', () => {
       "toBool(src.session_id != '') as has_replay FROM sessions LEFT JOIN"
     );
     expect(text).not.toContain('FINAL');
-    expect(text).toContain('started_at > now() - INTERVAL {p2:Float64} DAY');
+    expect(text).not.toContain('now()');
     expect(text).toContain(
-      'WHERE project_id = {p3:String} AND created_at >= toDateTime64({p4:String}, 3) - INTERVAL {p5:Float64} DAY AND sign = 1 AND (id, version) GLOBAL NOT IN ( SELECT id, version FROM sessions WHERE project_id = {p6:String} AND created_at >= toDateTime64({p7:String}, 3) - INTERVAL {p8:Float64} DAY AND sign = -1 ) ORDER BY created_at DESC LIMIT {p9:UInt64}'
+      'FROM session_replay_chunks WHERE project_id = {p1:String} AND session_id GLOBAL IN ( SELECT id FROM sessions WHERE project_id = {p2:String} AND created_at >= toDateTime64({p3:String}, 3) - INTERVAL {p4:Float64} DAY ) ) AS src'
+    );
+    expect(text).toContain(
+      'WHERE project_id = {p5:String} AND created_at >= toDateTime64({p6:String}, 3) - INTERVAL {p7:Float64} DAY AND sign = 1 AND (id, version) GLOBAL NOT IN ( SELECT id, version FROM sessions WHERE project_id = {p8:String} AND created_at >= toDateTime64({p9:String}, 3) - INTERVAL {p10:Float64} DAY AND sign = -1 ) ORDER BY created_at DESC LIMIT {p11:UInt64}'
     );
     expect(text).not.toContain('created_at <');
     expect(text).not.toContain('profile_id =');
     expect(text).not.toContain('ILIKE');
     expect(query_params).toMatchObject({
       p1: PROJECT_ID,
-      p2: 0.5,
-      p3: PROJECT_ID,
-      p5: 0.5,
-      p6: PROJECT_ID,
-      p8: 0.5,
-      p9: 50,
+      p2: PROJECT_ID,
+      p4: 0.5,
+      p5: PROJECT_ID,
+      p7: 0.5,
+      p8: PROJECT_ID,
+      p10: 0.5,
+      p11: 50,
     });
-    expect(query_params.p7).toBe(query_params.p4);
-    expect(query_params.p4).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(query_params.p6).toBe(query_params.p3);
+    expect(query_params.p9).toBe(query_params.p3);
+    expect(query_params.p3).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
   });
 
   test('cursor page: lookback anchored at the cursor plus the `created_at <` boundary, in both the page and the −1 subquery', () => {
@@ -67,12 +72,15 @@ describe('sessionListQuery', () => {
     const text = collapse(query);
 
     expect(text).toContain(
-      'AND created_at >= toDateTime64({p4:String}, 3) - INTERVAL {p5:Float64} DAY AND created_at < {p6:String} AND sign = 1'
+      'AND session_id GLOBAL IN ( SELECT id FROM sessions WHERE project_id = {p2:String} AND created_at >= toDateTime64({p3:String}, 3) - INTERVAL {p4:Float64} DAY AND created_at < {p5:String} ) ) AS src'
     );
     expect(text).toContain(
-      'WHERE project_id = {p7:String} AND created_at >= toDateTime64({p8:String}, 3) - INTERVAL {p9:Float64} DAY AND created_at < {p10:String} AND sign = -1 )'
+      'AND created_at >= toDateTime64({p7:String}, 3) - INTERVAL {p8:Float64} DAY AND created_at < {p9:String} AND sign = 1'
     );
-    for (const key of ['p4', 'p6', 'p8', 'p10']) {
+    expect(text).toContain(
+      'WHERE project_id = {p10:String} AND created_at >= toDateTime64({p11:String}, 3) - INTERVAL {p12:Float64} DAY AND created_at < {p13:String} AND sign = -1 )'
+    );
+    for (const key of ['p3', 'p5', 'p7', 'p9', 'p11', 'p13']) {
       expect(query_params[key]).toBe('2026-07-10 12:34:56');
     }
   });
@@ -95,17 +103,22 @@ describe('sessionListQuery', () => {
 
     expect(text).not.toContain('toDateTime64');
     expect(text).toContain(
-      "AND toDate(created_at) BETWEEN toDate({p4:String}) AND toDate({p5:String}) AND sign = 1 AND (id, version) GLOBAL NOT IN ( SELECT id, version FROM sessions WHERE project_id = {p6:String} AND toDate(created_at) BETWEEN toDate({p7:String}) AND toDate({p8:String}) AND sign = -1 ) AND profile_id = {p9:String} AND (entry_path ILIKE {p10:String} OR exit_path ILIKE {p11:String} OR referrer ILIKE {p12:String} OR referrer_name ILIKE {p13:String}) AND country = 'SE' AND device = 'mobile' ORDER BY"
+      'AND session_id GLOBAL IN ( SELECT id FROM sessions WHERE project_id = {p2:String} AND toDate(created_at) BETWEEN toDate({p3:String}) AND toDate({p4:String}) ) ) AS src'
+    );
+    expect(text).toContain(
+      "AND toDate(created_at) BETWEEN toDate({p6:String}) AND toDate({p7:String}) AND sign = 1 AND (id, version) GLOBAL NOT IN ( SELECT id, version FROM sessions WHERE project_id = {p8:String} AND toDate(created_at) BETWEEN toDate({p9:String}) AND toDate({p10:String}) AND sign = -1 ) AND profile_id = {p11:String} AND (entry_path ILIKE {p12:String} OR exit_path ILIKE {p13:String} OR referrer ILIKE {p14:String} OR referrer_name ILIKE {p15:String}) AND country = 'SE' AND device = 'mobile' ORDER BY"
     );
     expect(query_params).toMatchObject({
-      p4: '2026-07-01 00:00:00',
-      p5: '2026-07-31 23:59:59',
-      p7: '2026-07-01 00:00:00',
-      p8: '2026-07-31 23:59:59',
-      p9: 'user-1',
-      p10: '%checkout%',
-      p13: '%checkout%',
-      p14: 10,
+      p3: '2026-07-01 00:00:00',
+      p4: '2026-07-31 23:59:59',
+      p6: '2026-07-01 00:00:00',
+      p7: '2026-07-31 23:59:59',
+      p9: '2026-07-01 00:00:00',
+      p10: '2026-07-31 23:59:59',
+      p11: 'user-1',
+      p12: '%checkout%',
+      p15: '%checkout%',
+      p16: 10,
     });
   });
 

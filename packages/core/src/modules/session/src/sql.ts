@@ -125,6 +125,10 @@ function sessionListWindow(query: SessionListQuery): SqlFragment {
       )}`;
 }
 
+// The replay subquery is bounded by the same window as the page, not by
+// `now()`: a fixed lookback from now left every session older than it (half a
+// day by default) without its replay flag.
+//
 // No `FINAL`: it reads every column of the whole window and blocks
 // read-in-order (measured 1.1 s → 0.15 s on a large project). A +1 whose `(id,
 // version)` has a −1 is a pending collapse, which `FINAL` would have removed.
@@ -132,7 +136,7 @@ function sessionListWindow(query: SessionListQuery): SqlFragment {
 // the orphan +1 duplicates `FINAL` keeps. `GLOBAL` builds the −1 set once on
 // the initiator instead of once per shard.
 export function sessionListQuery(query: SessionListQuery): SqlFragment {
-  const { projectId, take, lookbackDays, profileId, search } = query;
+  const { projectId, take, profileId, search } = query;
   const { filterClauses = {} } = query;
 
   return sql`
@@ -144,7 +148,11 @@ export function sessionListQuery(query: SessionListQuery): SqlFragment {
       SELECT DISTINCT session_id
       FROM ${sql.id(TABLE.sessionReplayChunks)}
       WHERE project_id = ${sql.string(projectId)}
-        AND started_at > now() - INTERVAL ${sql.float64(lookbackDays)} DAY
+        AND session_id GLOBAL IN (
+          SELECT id
+          FROM ${sql.id(TABLE.sessions)}
+          WHERE ${sessionListWindow(query)}
+        )
     ) AS src ON src.session_id = id
     WHERE ${sessionListWindow(query)}
       AND sign = 1
